@@ -1,0 +1,74 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Dalma - serverless meal planner API (Lambda + API Gateway HTTP API + DynamoDB)
+
+Parameters:
+  AnthropicApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Leave empty to run the offline provider. For production prefer Secrets Manager or SSM SecureString.
+  AllowedOrigin:
+    Type: String
+    Default: "http://localhost:5173"
+    Description: Frontend origin allowed by CORS
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 60          # LLM calls with up to 3 retries need headroom
+    MemorySize: 512
+
+Resources:
+  PlansTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+        - { AttributeName: gsi_pk, AttributeType: S }
+        - { AttributeName: created_at, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: by_created
+          KeySchema:
+            - { AttributeName: gsi_pk, KeyType: HASH }
+            - { AttributeName: created_at, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 10     # protects the LLM bill: the API is unauthenticated
+        ThrottlingRateLimit: 5
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: handler.handler
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref PlansTable
+          ANTHROPIC_API_KEY: !Ref AnthropicApiKey
+          CORS_ORIGINS: !Ref AllowedOrigin
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref PlansTable }
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub "${PlansTable.Arn}/index/by_created"
+      Events:
+        Proxy:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /{proxy+}, Method: ANY }
+        Root:
+          Type: HttpApi
+          Properties: { ApiId: !Ref Api, Path: /health, Method: GET }
+
+Outputs:
+  ApiUrl:
+    Description: Set this as VITE_API_URL when building the frontend
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com"

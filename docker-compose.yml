@@ -1,0 +1,18 @@
+# Local stack: DynamoDB Local + the API. Run the UI separately with `npm run dev` in frontend/.
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    command: -jar DynamoDBLocal.jar -inMemory -sharedDb
+    ports: ["8001:8000"]
+  api:
+    build: ./backend
+    ports: ["8000:8000"]
+    environment:
+      TABLE_NAME: dalma-plans
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      AWS_DEFAULT_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      CORS_ORIGINS: http://localhost:5173
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on: [dynamodb]
