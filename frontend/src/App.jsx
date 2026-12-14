@@ -1,14 +1,93 @@
-const PRESETS = [
-  {
-    label: "High-Protein Veg · ₹3,000",
-    payload: { people: 2, diet: "vegetarian", allergies: [], weekly_budget_inr: 3000, max_prep_minutes: 30, notes: "High protein Indian meals" },
-  },
-  {
-    label: "Nut & Dairy-Free Vegan · ₹2,500",
-    payload: { people: 2, diet: "vegan", allergies: ["dairy", "peanut", "tree nut"], weekly_budget_inr: 2500, max_prep_minutes: 25, notes: "Zero dairy or nuts" },
-  },
-  {
-    label: "20-Min Weekday Quick Prep · ₹3,500",
-    payload: { people: 2, diet: "eggetarian", allergies: ["fish"], weekly_budget_inr: 3500, max_prep_minutes: 20, notes: "Fast weeknight dinners" },
-  },
-];
+import { useCallback, useEffect, useState } from "react";
+import { api } from "./api";
+import GroceryList from "./components/GroceryList";
+import History from "./components/History";
+import PlannerForm from "./components/PlannerForm";
+import PlanView from "./components/PlanView";
+
+export default function App() {
+  const [record, setRecord] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const refresh = useCallback(() => api.list().then(setHistory).catch(() => setHistory([])), []);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  async function generate(payload) {
+    setLoading(true);
+    setError(null);
+    try {
+      const created = await api.create(payload);
+      setRecord(created);
+      refresh();
+    } catch (e) {
+      setError(e.info ?? { message: e.message, violations: [] });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function remove(id) {
+    await api.remove(id).catch(() => null);
+    if (record?.id === id) setRecord(null);
+    refresh();
+  }
+
+  return (
+    <div className="shell">
+      <header className="top">
+        <div className="brand">
+          <span className="logo" aria-hidden>🍲</span>
+          <div>
+            <h1>Dalma</h1>
+            <p>Weekly meal plans that respect your allergies, diet and budget, verified in code, not by trust.</p>
+          </div>
+        </div>
+      </header>
+
+      <main className="layout">
+        <aside>
+          <PlannerForm onSubmit={generate} loading={loading} />
+          <History items={history} activeId={record?.id} onSelect={setRecord} onDelete={remove} />
+        </aside>
+
+        <div className="results">
+          {error && (
+            <div className="card error" role="alert">
+              <h2>Couldn't build that plan</h2>
+              <p>{error.message}</p>
+              {error.violations.length > 0 && (
+                <ul>
+                  {error.violations.slice(0, 6).map((v) => (
+                    <li key={v}>{v}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {record ? (
+            <>
+              <PlanView record={record} />
+              <GroceryList key={record.id} items={record.grocery} />
+            </>
+          ) : (
+            !error && (
+              <div className="card empty">
+                <h2>Your week, planned</h2>
+                <p>
+                  Pick a diet, mark any allergies and set a budget. Every plan is validated against a JSON Schema and
+                  allergen, diet, prep-time and budget rules before you see it, and re-generated with feedback if it
+                  fails.
+                </p>
+              </div>
+            )
+          )}
+        </div>
+      </main>
+      <footer>Built with React, FastAPI, DynamoDB and Claude.</footer>
+    </div>
+  );
+}
