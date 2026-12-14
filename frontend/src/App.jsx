@@ -71,7 +71,13 @@ export default function App() {
           {record ? (
             <>
               <PlanView record={record} />
-              <GroceryList key={record.id} items={record.grocery} />
+              
+              <GroceryList
+  key={record.id}
+  items={record.grocery}
+  budget={record.request.weekly_budget_inr}
+  planned={record.summary.total_cost_inr}
+/>
             </>
           ) : (
             !error && (
