@@ -6,29 +6,33 @@ const key = (i) => `${i.name}|${i.unit}`;
 function storageKey(items) {
   let h = 0;
   for (const ch of items.map(key).join("~")) h = (h * 31 + ch.charCodeAt(0)) | 0;
-  return `dalma:ticks:${h}`;
+  return `dalma:cart:${h}`;
 }
 
-function loadTicks(k) {
+function loadCart(k) {
   try {
-    return JSON.parse(localStorage.getItem(k)) || {};
+    const data = JSON.parse(localStorage.getItem(k));
+    return { checked: data?.checked ?? {}, prices: data?.prices ?? {} };
   } catch {
-    return {};
+    return { checked: {}, prices: {} };
   }
 }
 
-export default function GroceryList({ items }) {
+const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
+
+export default function GroceryList({ items, budget, planned }) {
   const sk = useMemo(() => storageKey(items), [items]);
-  const [checked, setChecked] = useState(() => loadTicks(sk));
+  const [cart, setCart] = useState(() => loadCart(sk));
+  const { checked, prices } = cart;
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     try {
-      localStorage.setItem(sk, JSON.stringify(checked));
+      localStorage.setItem(sk, JSON.stringify(cart));
     } catch {
       /* storage unavailable (private mode): ticks just won't persist */
     }
-  }, [sk, checked]);
+  }, [sk, cart]);
 
   const remaining = useMemo(() => items.filter((i) => !checked[key(i)]), [items, checked]);
   const inCart = useMemo(() => items.filter((i) => checked[key(i)]), [items, checked]);
@@ -36,7 +40,18 @@ export default function GroceryList({ items }) {
   const done = inCart.length;
   const pct = items.length ? Math.round((done / items.length) * 100) : 0;
 
-  const toggle = (item) => setChecked((c) => ({ ...c, [key(item)]: !c[key(item)] }));
+  const toggle = (item) =>
+    setCart((c) => ({ ...c, checked: { ...c.checked, [key(item)]: !c.checked[key(item)] } }));
+  const setPrice = (item, value) =>
+    setCart((c) => ({ ...c, prices: { ...c.prices, [key(item)]: value } }));
+
+  const priceOf = (item) => {
+    const n = parseFloat(prices[key(item)]);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const priced = inCart.filter((i) => priceOf(i) !== null);
+  const spent = priced.reduce((sum, i) => sum + priceOf(i), 0);
+  const budgetLeft = budget ? budget - spent : null;
 
   async function copyRemaining() {
     try {
@@ -81,10 +96,32 @@ export default function GroceryList({ items }) {
         <button type="button" className="ghost" onClick={copyRemaining} disabled={remaining.length === 0}>
           {copied ? "Copied ✓" : "Copy remaining"}
         </button>
-        <button type="button" className="ghost" onClick={() => setChecked({})} disabled={done === 0}>
+        <button type="button" className="ghost" onClick={() => setCart({ checked: {}, prices: {} })} disabled={done === 0}>
           Clear all
         </button>
       </div>
+
+      {done > 0 && (
+        <div
+          data-testid="spend"
+          style={{ border: "1px solid rgba(128,128,128,.3)", borderRadius: 12, padding: 12, margin: "8px 0 12px", display: "grid", gap: 4 }}
+        >
+          <div>
+            Spent so far: <strong>{inr(spent)}</strong>{" "}
+            <span className="muted">({priced.length} of {done} items priced)</span>
+          </div>
+          {planned != null && (
+            <div className="muted">Planned meal cost: {inr(planned)}</div>
+          )}
+          {budgetLeft != null && (
+            <div style={{ color: budgetLeft < 0 ? "#dc2626" : "inherit" }}>
+              {budgetLeft < 0 ? `Over budget by ${inr(-budgetLeft)}` : `Budget left: ${inr(budgetLeft)}`}
+              <span className="muted"> (weekly budget {inr(budget)})</span>
+            </div>
+          )}
+          {priced.length < done && <div className="muted">Enter what you paid next to each item in your cart.</div>}
+        </div>
+      )}
 
       {remaining.length === 0 && <p className="muted">All done. Everything is in your cart 🎉</p>}
 
@@ -110,12 +147,22 @@ export default function GroceryList({ items }) {
           <h3>In cart ({inCart.length})</h3>
           <ul>
             {inCart.map((item) => (
-              <li key={key(item)}>
-                <label className="struck">
+              <li key={key(item)} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <label className="struck" style={{ flex: 1 }}>
                   <input type="checkbox" checked onChange={() => toggle(item)} />
                   <span className="name">{item.name}</span>
                   <span className="qty">{formatQuantity(item.quantity, item.unit)}</span>
                 </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  placeholder="₹ paid"
+                  aria-label={`Price paid for ${item.name}`}
+                  value={prices[key(item)] ?? ""}
+                  onChange={(e) => setPrice(item, e.target.value)}
+                  style={{ width: 84, padding: "6px 8px", borderRadius: 8, border: "1px solid rgba(128,128,128,.4)", background: "transparent", color: "inherit", font: "inherit" }}
+                />
               </li>
             ))}
           </ul>
